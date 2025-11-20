@@ -877,22 +877,9 @@ function keyPressed() {
     // direction = current facing
     startDash(player.facing);
   }
-  // Jump (W or Up)
-  // Immediate wall/quick-jump via Up arrow (keeps original behavior)
-  if (keyCode === UP_ARROW) {
-    if (player.touchingWallLeft && !player.onGround) {
-      player.v.y = -12;
-      player.v.x = 8;
-      try { playJump(); } catch(e) {}
-    } else if (player.touchingWallRight && !player.onGround) {
-      player.v.y = -12;
-      player.v.x = -8;
-      try { playJump(); } catch(e) {}
-    } else if (player.onGround) {
-      player.v.y = -14;
-      player.onGround = false;
-      try { playJump(); } catch(e) {}
-    }
+  // Jump: allow Up arrow or Space to perform an immediate jump (wall-jump supported)
+  if (keyCode === UP_ARROW || keyCode === 32) {
+    performPlayerJump();
   }
   // W starts charge-jump (hold to charge, release to jump)
   if (key === 'w' || key === 'W') {
@@ -967,6 +954,25 @@ function keyPressed() {
       nearest.torso.health -= 10;
       if (nearest.torso.health <= 0) nearest.alive = false;
     }
+  }
+}
+
+// helper to centralize player jump logic (used by keys and other actions)
+function performPlayerJump() {
+  if (!player) return;
+  // wall-jump if touching wall and not on ground
+  if (player.touchingWallLeft && !player.onGround) {
+    player.v.y = -12;
+    player.v.x = 8;
+    try { playJump(); } catch(e) {}
+  } else if (player.touchingWallRight && !player.onGround) {
+    player.v.y = -12;
+    player.v.x = -8;
+    try { playJump(); } catch(e) {}
+  } else if (player.onGround) {
+    player.v.y = -14;
+    player.onGround = false;
+    try { playJump(); } catch(e) {}
   }
 }
 
@@ -1224,7 +1230,12 @@ class PRigidRect {
     } else {
       rotate(this.angle);
       let alpha = (waves > 1) ? 180 : 255; // Slight transparency after first wave
-      fill(100,150,255, alpha);
+      if (this.color) {
+        // use stored color but respect alpha
+        fill(red(this.color), green(this.color), blue(this.color), alpha);
+      } else {
+        fill(100,150,255, alpha);
+      }
       rect(0,0,this.w,this.h);
     }
 
@@ -1271,8 +1282,24 @@ class Enemy {
     let baseHP = 60 * DIFFICULTIES[difficulty].enemyHP;
     if (this.type === 'shield') baseHP *= 1.6;
     if (this.type === 'mage') baseHP *= 0.8;
-    this.torso = new PRigidRect(x,y,0.5,0.98,0.995,0.8,40,40, baseHP);
+    // make enemies taller: taller torso and longer legs for a more distinct silhouette
+    this.torso = new PRigidRect(x, y, 0.5, 0.98, 0.995, 0.8, 40, 72, baseHP);
     this.torso.useGravity = true;
+    // color tint for torso so PRigidRect.render can draw correct color
+    if (this.type === 'shield') this.torso.color = color(100,120,200);
+    else if (this.type === 'mage') this.torso.color = color(160,90,220);
+    else this.torso.color = color(200,50,50);
+    // give enemies longer legs to match taller torso
+    this.torso.thighLen = 34;
+    this.torso.shinLen = 34;
+    this.torso.legTargets = [
+      { x: this.torso.pos.x - 12, y: this.torso.pos.y + this.torso.h/2 + this.torso.thighLen + this.torso.shinLen - 6 },
+      { x: this.torso.pos.x + 12, y: this.torso.pos.y + this.torso.h/2 + this.torso.thighLen + this.torso.shinLen - 6 }
+    ];
+    this.torso.legPhase = random(0, PI*2);
+    this.torso.legStiffBase = 0.35;
+    this.torso.legStiff = this.torso.legStiffBase;
+    this.torso.instability = 0;
     this.alive = true;
     this.proximityTimer = 0;
     // visual accessory state
@@ -1280,6 +1307,10 @@ class Enemy {
     this.hasHood = (this.type === 'mage');
     this.moveSpeed = this.type === 'mage' ? 0.18 * diffMultiplier : (this.type === 'shield' ? 0.22 * diffMultiplier : 0.32 * diffMultiplier);
     this.lastCast = 0;
+    // jumping behavior for enemies
+    this.lastJump = 0;
+    this.jumpInterval = random(900, 2600);
+    this.jumpStrength = this.type === 'mage' ? 10 : (this.type === 'shield' ? 8 : 12);
   }
   update() {
     if (!this.alive) return;
@@ -1295,6 +1326,23 @@ class Enemy {
     let dir = p5.Vector.sub(player.pos, this.torso.pos).setMag(this.moveSpeed * ts);
     this.torso.v.add(dir);
     this.torso.v.mult(0.97);
+    // simple AI jump: occasionally hop toward the player when on the ground
+    try {
+      let dToPlayer = dist(this.torso.pos.x, this.torso.pos.y, player.pos.x, player.pos.y);
+      if (this.torso.onGround && millis() - this.lastJump > this.jumpInterval) {
+        // higher chance to jump when nearer to the player
+        let closeFactor = constrain(map(dToPlayer, 0, 400, 1, 0.05), 0.05, 1);
+        let baseChance = this.type === 'grunt' ? 0.22 : (this.type === 'mage' ? 0.12 : 0.08);
+        if (random() < baseChance * closeFactor) {
+          this.torso.v.y = -this.jumpStrength;
+          // give a quick horizontal nudge toward the player
+          let horiz = player.pos.x > this.torso.pos.x ? 1 : -1;
+          this.torso.v.x += horiz * (this.moveSpeed * 36);
+          this.lastJump = millis();
+          this.jumpInterval = random(800, 2600);
+        }
+      }
+    } catch (e) {}
     this.torso.physics();
     // collide with the world so enemies land on the floor/platforms
     this.torso.collide(WORLD.left, WORLD.top, WORLD.right, WORLD.bottom);
