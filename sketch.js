@@ -84,6 +84,16 @@ let tutorialPlatform = null;
 let tutorialPickup = null;
 let tutorialComplete = false;
 
+// World selection / modes
+let worldSelectOpen = false;
+let selectedWorld = 'City Trouble';
+let worldMode = 'city'; // 'city', 'cloud99', 'cosmos'
+let worldPortal = null; // generic portal object {x,y,w,h,target}
+let debris = [];
+let cosmosEndY = -1200; // relative to WORLD.top
+let finalPortal = null; // portal that leads to gray room
+let stars = [];
+
 function setup() {
   createCanvas(window.innerWidth, window.innerHeight);
   angleMode(DEGREES);
@@ -91,6 +101,8 @@ function setup() {
   textFont('Arial');
   setupBackground();
   noStroke(); 
+  // generate static stars for the cosmos background
+  for (let i = 0; i < 140; i++) stars.push({ x: random(0, width), y: random(0, height), r: random(0.6, 2.4) });
   DIFFICULTIES = {
     Easy:   { mul: 0.7,  enemyHP: 0.8, spawn: 0.8, mageFreq: 0.7, bossHP: 0.7, gold: 1.3, nameColor: color(100,255,100) },
     Normal: { mul: 1.0,  enemyHP: 1.0, spawn: 1.0, mageFreq: 1.0, bossHP: 1.0, gold: 1.0, nameColor: color(255,255,100) },
@@ -102,7 +114,8 @@ function draw() {
   updateTimeAndWeather();
   // sky & lighting (screen-space)
   drawSkyAndLighting();
-  drawSunMoon();
+  // draw sun/moon only in city mode
+  if (worldMode === 'city') drawSunMoon();
   // particles such as rain are screen-space
   drawParticles();
 
@@ -151,6 +164,7 @@ function draw() {
   else if (gameState === "story") drawStory();
   else if (gameState === "levelup") drawLevelUp();
   else if (gameState === "gameover") drawGameOver();
+  else if (gameState === "demo") drawGrayRoom();
 
   // HUD (screen-space) for playing/boss/levelup
   if (gameState === "playing" || gameState === "boss" || gameState === "levelup") {
@@ -193,6 +207,32 @@ function updateTimeAndWeather() {
 }
 
 function drawSkyAndLighting() {
+  // special backgrounds for alternate worlds
+  if (worldMode === 'cloud99') {
+    // bright sky blue gradient
+    let top = color(173, 216, 255);
+    let bottom = color(135, 206, 250);
+    for (let y = 0; y < height; y++) {
+      let n = y / height;
+      let col = lerpColor(top, bottom, n);
+      stroke(col);
+      line(0, y, width, y);
+    }
+    noStroke();
+    return;
+  }
+  if (worldMode === 'cosmos') {
+    // black background with static stars
+    background(6, 6, 10);
+    push();
+    noStroke();
+    fill(255);
+    for (let s of stars) {
+      ellipse(s.x, s.y, s.r, s.r);
+    }
+    pop();
+    return;
+  }
   let hour = timeOfDay / 1000;
   let t = (hour + 6) % 24 / 24; 
   let sunHeight = sin(map(hour, 0, 24, -90, 270));
@@ -294,6 +334,20 @@ function drawMainMenu() {
   textSize(16);
   fill(220);
   text("Drag or Arrow Keys • Smash Enemies • Survive 3 Waves → Fight MegaDumb!", width/2, 570);
+
+  // Worlds button (top-right)
+  push();
+  let bx = width - 80, by = 40, bw = 140, bh = 36;
+  let over = mouseX > bx-bw/2 && mouseX < bx+bw/2 && mouseY > by-bh/2 && mouseY < by+bh/2;
+  fill(over ? 90 : 60);
+  rect(bx, by, bw, bh, 8);
+  fill(255);
+  textSize(14);
+  textAlign(CENTER, CENTER);
+  text("Worlds", bx, by);
+  pop();
+
+  if (worldSelectOpen) drawWorldSelectUI();
 }
 
 function difficultyButton(label, x, y, mode) {
@@ -338,6 +392,69 @@ function drawShop() {
   shopItem("Armor +1", 120 + armor*80, 400, y, () => { if (gold >= 50) { gold -= 50; armor++; } });
 
   button("BACK", width/2, 500, () => gameState = "menu");
+}
+
+// World selection UI drawn from main menu
+function drawWorldSelectUI() {
+  push();
+  // overlay panel
+  let w = 560, h = 380;
+  let x = width - w/2 - 20, y = h/2 + 40;
+  fill(0, 180);
+  rect(x, y, w, h, 12);
+  fill(255);
+  textAlign(LEFT, TOP);
+  textSize(20);
+  text("Worlds", x - w/2 + 20, y - h/2 + 16);
+
+  // world list
+  let opts = [
+    {id: 'city', title: '1. City Trouble', desc: 'The alley & city waves you already play.'},
+    {id: 'cloud99', title: '2. Cloud 99', desc: 'Parkour on clouds that boost you upward; grass acts as normal solid. Reach the portal to the Cosmos.'},
+    {id: 'cosmos', title: '3. The Cosmos', desc: 'Launch from Cloud 99 into zero-gravity—dodge debris as you ascend. End with a portal to the demo room.'}
+  ];
+
+  let startY = y - h/2 + 60;
+  for (let i = 0; i < opts.length; i++) {
+    let oy = startY + i*100;
+    // box
+    fill(40);
+    rect(x - w/2 + 20 + 220, oy + 20, 520, 84, 8);
+    fill(220);
+    textSize(16);
+    text(opts[i].title, x - w/2 + 30, oy + 6);
+    textSize(12);
+    text(opts[i].desc, x - w/2 + 30, oy + 30, 480, 60);
+    // start button
+    let bx = x + w/2 - 80, by = oy + 24, bw = 120, bh = 36;
+    let over = mouseX > bx-bw/2 && mouseX < bx+bw/2 && mouseY > by-bh/2 && mouseY < by+bh/2;
+    fill(over ? 100 : 70);
+    rect(bx, by, bw, bh, 6);
+    fill(255);
+    textAlign(CENTER, CENTER);
+    textSize(14);
+    text('Start', bx, by);
+    // click handling
+    if (over && mouseIsPressed) {
+      // debounce by clearing worldSelectOpen to avoid immediate re-click
+      worldSelectOpen = false;
+      startWorld(opts[i].id);
+    }
+  }
+
+  // close small X
+  let cx = x + w/2 - 18, cy = y - h/2 + 18, cr = 18;
+  fill(80);
+  ellipse(cx, cy, cr*2);
+  fill(255);
+  textAlign(CENTER, CENTER);
+  textSize(12);
+  text('X', cx, cy);
+  if (mouseIsPressed && mouseX > cx-cr && mouseX < cx+cr && mouseY > cy-cr && mouseY < cy+cr) {
+    worldSelectOpen = false;
+  }
+
+  pop();
 }
 
 function shopItem(label, baseCost, x, y, action) {
@@ -452,7 +569,16 @@ function updateGame() {
   // decay instability (regain balance slowly)
   player.instability = lerp(player.instability, 0, 0.03);
 
-  player.collide(WORLD.left, WORLD.top, WORLD.right, WORLD.bottom);
+  // in Cloud99 there's no floor at WORLD.bottom, so allow falling through; otherwise collide normally
+  let collideBottom = (worldMode === 'cloud99') ? WORLD.bottom + 100000 : WORLD.bottom;
+  player.collide(WORLD.left, WORLD.top, WORLD.right, collideBottom);
+  // if in Cloud99 and player falls far below the visible world, trigger death (void)
+  if (worldMode === 'cloud99' && player.pos.y > WORLD.bottom + 360) {
+    // player falls into void -> gameover
+    gameState = 'gameover';
+    try { playExplosion(); } catch(e) {}
+    return;
+  }
   // dash termination
   if (player.isDashing && millis() > player.dashEnd) {
     player.isDashing = false;
@@ -523,10 +649,69 @@ function updateGame() {
       if (player.pos.x > left && player.pos.x < right) {
         // if falling and crossing the top
         if (player.pos.y + player.h/2 > top && player.pos.y + player.h/2 < top + 20 && player.v.y >= 0) {
-          player.pos.y = top - player.h/2;
-          player.v.y = 0;
-          player.onGround = true;
+          if (isl.type === 'cloud') {
+            // cloud bounce: apply an upward boost but don't become 'onGround'
+            player.v.y = -10;
+            try { playJump(); } catch(e) {}
+          } else {
+            // normal grass/platform
+            player.pos.y = top - player.h/2;
+            player.v.y = 0;
+            player.onGround = true;
+          }
         }
+      }
+    }
+  }
+
+  // Cloud99 portal collision -> enter Cosmos
+  if (worldMode === 'cloud99' && worldPortal) {
+    if (player && abs(player.pos.x - worldPortal.x) < worldPortal.w/2 + player.w/2 && abs(player.pos.y - worldPortal.y) < worldPortal.h/2 + player.h/2) {
+      // enter cosmos via portal
+      worldMode = 'cosmos';
+      currentLevel = 3;
+      // position player at portal and launch
+      player.pos.x = worldPortal.x;
+      player.pos.y = worldPortal.y - 20;
+      setupCosmos(true);
+    }
+  }
+
+  // Cosmos mode: update debris and final portal spawning
+  if (worldMode === 'cosmos') {
+    // spawn more debris occasionally
+    if (random() < 0.03) {
+      let dx = random(WORLD.left + 100, WORLD.right - 100);
+      let dy = player.pos.y + random(200, 800);
+      debris.push({ x: dx, y: dy, w: random(18, 60), h: random(12, 48), vx: random(-2, 2), vy: random(-0.6, 0.6) });
+    }
+    // update debris positions
+    for (let i = debris.length - 1; i >= 0; i--) {
+      let d = debris[i];
+      d.x += d.vx;
+      d.y += d.vy;
+      // render debris
+      push(); fill(120); rect(d.x, d.y, d.w, d.h); pop();
+      // collision with player
+      if (abs(d.x - player.pos.x) < (d.w/2 + player.w/2) && abs(d.y - player.pos.y) < (d.h/2 + player.h/2)) {
+        playerTakeDamage(12);
+        debris.splice(i, 1);
+      }
+      // cleanup if far away above or below
+      if (d.y < WORLD.top - 2000 || d.y > WORLD.bottom + 2000) debris.splice(i, 1);
+    }
+
+    // create final portal when player has ascended far enough
+    if (!finalPortal && player.pos.y < WORLD.top - 900) {
+      finalPortal = { x: player.pos.x, y: player.pos.y - 600, w: 160, h: 220, target: 'grayroom' };
+    }
+    if (finalPortal) {
+      push(); fill(180,180,200,200); ellipse(finalPortal.x, finalPortal.y, finalPortal.w, finalPortal.h); pop();
+      if (abs(player.pos.x - finalPortal.x) < finalPortal.w/2 + player.w/2 && abs(player.pos.y - finalPortal.y) < finalPortal.h/2 + player.h/2) {
+        // arrive in gray room demo
+        gameState = 'demo';
+        // ensure player is stationary
+        player.v.set(0,0);
       }
     }
   }
@@ -806,6 +991,14 @@ function handlePlayerControls() {
 
 // Apply impulse when mouse is pressed (desktop). Only in playing state.
 function mousePressed() {
+  // menu: toggle world selector if clicking the Worlds button
+  if (gameState === 'menu') {
+    let bx = width - 80, by = 40, bw = 140, bh = 36;
+    if (mouseX > bx-bw/2 && mouseX < bx+bw/2 && mouseY > by-bh/2 && mouseY < by+bh/2) {
+      worldSelectOpen = !worldSelectOpen;
+      return;
+    }
+  }
   // allow clicking on MegaDumb (world-space click) to interact even if charging logic exists
   // convert screen mouse to world coords
   let worldMouseX = mouseX + camX - width/2;
@@ -1607,6 +1800,24 @@ function updateBuildingWindows() {
 }
 
 function drawBackground() {
+  // special world backgrounds: skip city elements when in alternate worlds
+  if (worldMode === 'cloud99') {
+    // only draw islands/portals (islands drawn later when currentLevel===2)
+    if (currentLevel === 2) {
+      drawIslands();
+      if (worldPortal) {
+        push(); translate(worldPortal.x, worldPortal.y);
+        fill(120,200,255,180); ellipse(0,0,worldPortal.w, worldPortal.h);
+        fill(255,255,255,200); ellipse(0,0,worldPortal.w*0.6, worldPortal.h*0.6);
+        pop();
+      }
+    }
+    return;
+  }
+  if (worldMode === 'cosmos') {
+    // cosmos-specific: don't draw city ground/buildings here
+    return;
+  }
   // ground / road
   push();
   noStroke();
@@ -1662,6 +1873,16 @@ function drawBackground() {
   // if on level 2, draw islands instead of regular ground elements
   if (currentLevel === 2) {
     drawIslands();
+    // draw world portal if present (for Cloud99 end)
+    if (worldMode === 'cloud99' && worldPortal) {
+      push();
+      translate(worldPortal.x, worldPortal.y);
+      fill(120,200,255,180);
+      ellipse(0, 0, worldPortal.w, worldPortal.h);
+      fill(255,255,255,200);
+      ellipse(0, 0, worldPortal.w*0.6, worldPortal.h*0.6);
+      pop();
+    }
   }
 }
 
@@ -1697,13 +1918,107 @@ function drawIslands() {
   for (let isl of islands) {
     push();
     translate(isl.x, isl.y);
-    fill(90,120,80);
-    rect(0, 0, isl.w, isl.h, 6);
-    // little top grass
-    fill(80,160,60);
-    rect(0, -isl.h/2, isl.w*0.9, isl.h*0.6, 6);
+    if (isl.type === 'cloud') {
+      // draw a fluffy cloud platform
+      noStroke();
+      fill(240, 250, 255);
+      ellipse(-isl.w*0.25, -isl.h*0.2, isl.w*0.6, isl.h*1.2);
+      ellipse(isl.w*0.25, -isl.h*0.2, isl.w*0.6, isl.h*1.2);
+      fill(210,230,255,200);
+      rect(0, isl.h*0.05, isl.w*0.9, isl.h*0.6, 8);
+    } else {
+      fill(90,120,80);
+      rect(0, 0, isl.w, isl.h, 6);
+      // little top grass
+      fill(80,160,60);
+      rect(0, -isl.h/2, isl.w*0.9, isl.h*0.6, 6);
+    }
     pop();
   }
+}
+
+// Start a world selected from the menu
+function startWorld(id) {
+  if (id === 'city') {
+    // normal game
+    worldMode = 'city';
+    startGame();
+  } else if (id === 'cloud99') {
+    worldMode = 'cloud99';
+    setupCloud99();
+    currentLevel = 2;
+    // place player at start of course
+    if (!player) setupPlayer();
+    // prefer spawning above a grass island; otherwise use the first island
+    let spawnIsl = islands.find(isl => isl.type === 'grass') || islands[0];
+    if (spawnIsl) {
+      // spawn ~120px (approx 10 feet) above the top of that island
+      player.pos.x = spawnIsl.x;
+      player.pos.y = spawnIsl.y - spawnIsl.h/2 - player.h/2 - 120;
+    } else {
+      player.pos.x = WORLD.left + 120;
+      player.pos.y = WORLD.bottom - 160;
+    }
+    player.v.set(0,0);
+    // center camera on player immediately so the course is visible
+    camX = player.pos.x;
+    camY = player.pos.y;
+    gameState = 'playing';
+  } else if (id === 'cosmos') {
+    worldMode = 'cosmos';
+    currentLevel = 3;
+    setupCosmos(false);
+    if (!player) setupPlayer();
+    gameState = 'playing';
+  }
+}
+
+function setupCloud99() {
+  // build a parkour course of clouds and occasional grass islands
+  islands = [];
+  let cx = 140;
+  for (let i = 0; i < 14; i++) {
+    let iw = random(80, 200);
+    let ih = 20 + random(6, 16);
+    // alternate cloud and grass but mostly cloud
+    let t = random() < 0.72 ? 'cloud' : 'grass';
+    let cy = WORLD.bottom - 180 - (i%3) * 40 - random(-30, 60);
+    islands.push({ x: cx, y: cy, w: iw, h: ih, type: t });
+    cx += iw + random(40, 160);
+  }
+  // portal at the end
+  let last = islands[islands.length-1];
+  worldPortal = { x: last.x + last.w/2 + 160, y: last.y - 30, w: 64, h: 96, target: 'cosmos' };
+}
+
+function setupCosmos(fromCloud=true) {
+  // zero gravity feel: disable gravity on player and launch upward
+  debris = [];
+  finalPortal = null;
+  // place player near bottom center or at portal location
+  if (!player) setupPlayer();
+  player.useGravity = false;
+  player.v.set(0, -14);
+  // spawn a few initial debris pieces
+  for (let i = 0; i < 8; i++) {
+    let dx = random(WORLD.left + 100, WORLD.right - 100);
+    let dy = WORLD.bottom - random(200, 800);
+    debris.push({ x: dx, y: dy, w: random(18, 40), h: random(12, 36), vx: random(-1.6, 1.6), vy: random(-0.6, 0.6) });
+  }
+  // set the threshold for final portal appearance
+  finalPortal = null;
+}
+
+function drawGrayRoom() {
+  // full-screen gray room with demo text
+  fill(40);
+  rect(width/2, height/2, width-80, height-140, 8);
+  fill(220);
+  textAlign(CENTER, CENTER);
+  textSize(28);
+  text("The game is unfinished — this is just the demo.", width/2, height/2 - 20);
+  textSize(16);
+  text("Thanks for playing the preview!", width/2, height/2 + 30);
 }
 
 // -------------------- Sound effects (p5.sound) --------------------
